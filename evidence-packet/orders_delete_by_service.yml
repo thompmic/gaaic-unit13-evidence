@@ -1,0 +1,81 @@
+id: orders-delete-by-service
+title: Order deleted by a service account
+version: 1.0.0
+author: Michael Thompson
+created: 2026-12-15
+status: tested
+
+description: >
+  A service account deleted an order. No service in this stack has a product reason to
+  destroy order records: services read orders to report on them and write orders on a
+  customer's behalf, but deletion is a human action taken by support. A delete performed
+  under a svc- principal is therefore either a compromised service credential being used
+  to destroy evidence, or a batch job doing something nobody signed off. Both are worth
+  waking someone for.
+
+attack:
+  - T1565.001   # Data Manipulation: Stored Data Manipulation
+  - T1070       # Indicator Removal
+
+severity: high
+
+# The rule, against the fields defined in logging-standard.md.
+detection:
+  selection:
+    actor|startswith: "svc-"
+    action: "orders.delete"
+  condition: selection
+
+# What the rule deliberately does NOT match, and why. These are in stream.jsonl as
+# labelled negatives, so a future change that broadens the rule turns the CI test red.
+exclusions:
+  - case: A human deleting an order
+    example: 'actor="user:8f2c1a" action="orders.delete"'
+    why: >
+      The action matches and the actor does not. This is the intended, supported path -
+      support staff delete orders. Matching it would bury the real signal in routine work,
+      which is how a detection gets switched off.
+  - case: A service reading or creating orders
+    example: 'actor="svc-reporting" action="orders.read"'
+    why: >
+      The actor matches and the action does not. This is exactly what the reporting
+      service exists to do.
+  - case: The db.delete hop of the same request
+    example: 'actor="svc-reporting" action="db.delete"'
+    why: >
+      The same user action produces a delete at the database hop too. The rule matches the
+      business-level action only, so one deletion raises one alert rather than one per
+      hop. Counting hops as separate incidents inflates severity and wastes triage.
+
+fields_required:
+  - ts
+  - corr_id
+  - actor
+  - action
+  - target
+  - result
+
+triage:
+  - Pivot on corr_id to recover the whole request across all five hops. The gateway event
+    carries the src_ip as seen at the edge; the inner hops carry peer addresses.
+  - Check auth_kid against the key the service is supposed to be using. A delete under an
+    unexpected kid is a credential problem, not a logic problem.
+  - Confirm the row is actually gone before calling it data loss. result=success at the
+    orders hop is the service's claim; the db.delete event is the effect.
+  - If the actor is svc-reporting specifically, that identity should hold read-only
+    database access. A successful delete under it means the grant is wider than documented.
+
+limitations:
+  - >
+    The rule reads the actor string. An attacker who can set actor can evade it by not
+    prefixing svc-. actor is populated from the authenticated principal rather than from
+    anything the caller supplies, so this requires compromising the auth hop - but the rule
+    does depend on that, and it is not independently verified.
+  - >
+    It fires on the attempt plus result=success, and does not distinguish a delete of one
+    order from a delete of ten thousand. Volume is not in the condition; a bulk wipe raises
+    the same single alert per event rather than escalating.
+  - >
+    Nothing here detects a delete performed directly against the database, bypassing the
+    orders service. That path emits db.delete with no orders.delete above it, and no rule
+    in this repository looks for that asymmetry. It is the gap I would close next.
