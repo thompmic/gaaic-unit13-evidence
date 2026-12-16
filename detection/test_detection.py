@@ -72,6 +72,39 @@ check("the stream still contains the db.delete hop of the true positive",
       any(e["corr_id"] == TRUE_POSITIVE_CORR and e["action"] == "db.delete"
           for e in events))
 
+# ---------------------------------------------------------------------------
+# Station 02 - correlation. The gateway generates an id when the request does not carry
+# one, so its value is random by design and cannot be pinned. What IS assertable is the
+# property the id exists for: one user action, one id, every hop.
+# ---------------------------------------------------------------------------
+print()
+by_corr: dict[str, list[dict]] = {}
+for e in events:
+    by_corr.setdefault(e["corr_id"], []).append(e)
+
+generated = [c for c in by_corr if c not in (TRUE_POSITIVE_CORR, BENIGN_HUMAN_CORR)]
+check("the gateway generated an id for the request that arrived without one",
+      len(generated) == 1, f"ungrouped ids={generated}")
+
+if generated:
+    chain = by_corr[generated[0]]
+    hops = [e.get("hop") for e in chain]
+    check("that one id links all five hops",
+          hops == ["gateway", "auth", "orders", "payments", "database"],
+          " -> ".join(str(h) for h in hops))
+
+check("an inbound id was accepted rather than replaced",
+      BENIGN_HUMAN_CORR in by_corr and TRUE_POSITIVE_CORR in by_corr)
+
+check("every event carries all eight required fields",
+      all(all(f in e for f in
+               ("ts", "corr_id", "actor", "action", "src_ip", "target", "result", "auth_kid"))
+          for e in events))
+
+check("no credential material reached the sink",
+      all("[DROPPED]" == e.get("password", "[DROPPED]") for e in events)
+      and not any("hunter2" in json.dumps(e) for e in events))
+
 print()
 if failures:
     print(f"DETECTION TEST FAILED: {len(failures)} assertion(s): {failures}")

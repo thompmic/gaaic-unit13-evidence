@@ -30,22 +30,35 @@ jobs:
 
       - name: The stream must match what is committed
         run: |
-          # Timestamps change every run, so compare everything except ts.
-          git diff --quiet -- detection/stream.jsonl && echo "byte-identical" || {
-            python - <<'PY'
+          # Two fields legitimately differ between runs and are excluded:
+          #   ts       - wall clock
+          #   corr_id  - the gateway GENERATES one when the request does not carry it, so
+          #              request 1's id is random by design. Pinning a random value in a
+          #              committed artifact would assert the wrong thing; the property
+          #              under test is that one id links all five hops, which
+          #              test_detection.py asserts directly.
+          python - <<'PY'
           import json, subprocess, sys
-          def strip(txt):
-              return [{k: v for k, v in json.loads(l).items() if k != "ts"}
+          SKIP = {"ts", "corr_id"}
+          def shape(txt):
+              return [{k: v for k, v in json.loads(l).items() if k not in SKIP}
                       for l in txt.splitlines() if l.strip()]
           committed = subprocess.run(["git", "show", "HEAD:detection/stream.jsonl"],
                                      capture_output=True, text=True).stdout
           current = open("detection/stream.jsonl", encoding="utf-8").read()
-          if strip(committed) != strip(current):
+          a, b = shape(committed), shape(current)
+          if a != b:
               print("::error::the committed stream no longer matches what the services emit")
+              for i, (x, y) in enumerate(zip(a, b)):
+                  if x != y:
+                      print(f"  line {i+1} committed: {x}")
+                      print(f"  line {i+1} emitted:   {y}")
+              if len(a) != len(b):
+                  print(f"  event count {len(a)} -> {len(b)}")
               sys.exit(1)
-          print("stream matches the committed version (timestamps aside)")
+          print(f"stream matches the committed version across {len(a)} events "
+                f"(ts and generated corr_id excluded)")
           PY
-          }
 
       - name: Replay the stream and assert the rule fires exactly once
         run: python detection/test_detection.py
