@@ -114,6 +114,14 @@ jobs:
           fi
           echo "no secret material in the stream"
 
+      # The packet has to verify on a machine other than the one that collected it.
+      # It did not, the first time: the collecting host had CRLF line endings and git
+      # stores LF, so the distributed bytes differed from the hashed bytes.
+      - name: The evidence packet must verify on a clean checkout
+        run: |
+          cd evidence-packet
+          sha256sum -c SHA256SUMS
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

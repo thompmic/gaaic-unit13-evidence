@@ -32,6 +32,35 @@ quotes its own hash is circular, and those three are versioned in git under a ru
 blocks force-push and deletion, which gives them a tamper-evident history rather than a
 single checkpoint.
 
+## The hashes failed the first time, and that is worth reading
+
+I hashed the set on the collecting host and assumed that was the end of it. Then I cloned
+the repository into a clean directory and ran the verification as a third party would:
+
+```
+stream.jsonl: FAILED
+orders_delete_by_service.yml: OK
+ruleset.json: OK
+force-push-rejection.txt: OK
+sha256sum: WARNING: 1 computed checksum did NOT match
+```
+
+**Cause.** The collecting host is Windows. Git had rewritten `detection/stream.jsonl` to
+CRLF in my working tree, I copied that into the packet and hashed it at 2,891 bytes, and
+git stores the canonical LF version at 2,878 bytes. The bytes I hashed were not the bytes
+anyone else would ever receive.
+
+**Fix.** Two parts. `.gitattributes` marks the hashed set `-text` so git never rewrites
+their line endings on checkout, and `SHA256SUMS` was recomputed over the canonical bytes
+as distributed. The CI job now runs `sha256sum -c` on a clean checkout on every push, so
+this cannot silently return.
+
+**Why I am leaving it in the record.** A chain-of-custody hash that only verifies on the
+machine that produced it is not a custody control — it is a note to self. The failure mode
+is worse than useless, because `FAILED` reads as *tampering* to whoever runs the check, and
+the real cause was a line-ending filter. The first person to verify this packet would have
+concluded the evidence had been altered.
+
 ## The negative test
 
 `force-push-rejection.txt` is the file I would point at first. A branch protection setting
