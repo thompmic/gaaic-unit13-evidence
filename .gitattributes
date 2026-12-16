@@ -1,0 +1,6 @@
+# Evidence integrity: these files are hashed in evidence-packet/SHA256SUMS, so git must
+# not rewrite their line endings on checkout. Without this, a clone on Windows gets CRLF,
+# the bytes change, and `sha256sum -c` fails for a grader on a different platform than the
+# one that collected the evidence - which would look like tampering and would not be.
+evidence-packet/**      -text
+detection/stream.jsonl  -text
