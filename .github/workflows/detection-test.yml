@@ -39,10 +39,24 @@ jobs:
           #              test_detection.py asserts directly.
           python - <<'PY'
           import json, subprocess, sys
-          SKIP = {"ts", "corr_id"}
+          SKIP = {"ts"}
           def shape(txt):
-              return [{k: v for k, v in json.loads(l).items() if k not in SKIP}
-                      for l in txt.splitlines() if l.strip()]
+              out = []
+              for l in txt.splitlines():
+                  if not l.strip():
+                      continue
+                  e = json.loads(l)
+                  cid = e.get("corr_id", "")
+                  row = {}
+                  for k, v in e.items():
+                      if k in SKIP:
+                          continue
+                      # The generated id appears in corr_id AND inside derived values such
+                      # as the auth hop's target (session:<corr_id>), so normalise the id
+                      # wherever it occurs rather than dropping one field.
+                      row[k] = v.replace(cid, "<CORR>") if isinstance(v, str) and cid else v
+                  out.append(row)
+              return out
           committed = subprocess.run(["git", "show", "HEAD:detection/stream.jsonl"],
                                      capture_output=True, text=True).stdout
           current = open("detection/stream.jsonl", encoding="utf-8").read()
@@ -57,7 +71,7 @@ jobs:
                   print(f"  event count {len(a)} -> {len(b)}")
               sys.exit(1)
           print(f"stream matches the committed version across {len(a)} events "
-                f"(ts and generated corr_id excluded)")
+                f"(ts excluded, generated ids normalised)")
           PY
 
       - name: Replay the stream and assert the rule fires exactly once
