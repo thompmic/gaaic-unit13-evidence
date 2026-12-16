@@ -1,0 +1,96 @@
+# The Actions run is the test evidence: an untested detection is an assumed detection.
+name: detection-test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The stream is regenerated from the services rather than read from the repository,
+      # so the test runs against what the code actually emits today. A committed stream
+      # that has drifted from the emitters would pass while testing nothing.
+      - name: Regenerate the labelled stream from the services
+        run: |
+          python generate_stream.py
+          echo "--- stream ---"
+          cat detection/stream.jsonl
+
+      - name: The stream must match what is committed
+        run: |
+          # Timestamps change every run, so compare everything except ts.
+          git diff --quiet -- detection/stream.jsonl && echo "byte-identical" || {
+            python - <<'PY'
+          import json, subprocess, sys
+          def strip(txt):
+              return [{k: v for k, v in json.loads(l).items() if k != "ts"}
+                      for l in txt.splitlines() if l.strip()]
+          committed = subprocess.run(["git", "show", "HEAD:detection/stream.jsonl"],
+                                     capture_output=True, text=True).stdout
+          current = open("detection/stream.jsonl", encoding="utf-8").read()
+          if strip(committed) != strip(current):
+              print("::error::the committed stream no longer matches what the services emit")
+              sys.exit(1)
+          print("stream matches the committed version (timestamps aside)")
+          PY
+          }
+
+      - name: Replay the stream and assert the rule fires exactly once
+        run: python detection/test_detection.py
+
+      # A test you have only seen pass is not a tested test. Broaden the rule on purpose
+      # and confirm the suite goes red - otherwise a regression that widens the detection
+      # would sail through.
+      - name: Mutation check - a broadened rule must fail the suite
+        run: |
+          cp detection/orders_delete_by_service.yml /tmp/rule.bak
+          # Drop the actor constraint, so the rule would also match a human deleting an order.
+          python - <<'PY'
+          import re, pathlib
+          p = pathlib.Path("detection/orders_delete_by_service.yml")
+          t = p.read_text()
+          t = t.replace('actor|startswith: "svc-"', 'actor|startswith: ""')
+          p.write_text(t)
+          PY
+          echo "--- rule with the actor constraint removed ---"
+          grep -A3 '^  selection:' detection/orders_delete_by_service.yml
+          if python detection/test_detection.py; then
+            echo "::error::The suite PASSED with a broadened rule. The test does not constrain the detection."
+            cp /tmp/rule.bak detection/orders_delete_by_service.yml
+            exit 1
+          fi
+          echo "EXPECTED FAILURE: broadening the rule turned the suite red."
+          cp /tmp/rule.bak detection/orders_delete_by_service.yml
+
+      - name: Confirm the rule was restored
+        run: |
+          grep -q 'actor|startswith: "svc-"' detection/orders_delete_by_service.yml
+          python detection/test_detection.py
+
+      - name: No secret material in the committed stream
+        run: |
+          if grep -nEi 'hunter2|Bearer [A-Za-z0-9]{6,}|cgr_live_|-----BEGIN' detection/stream.jsonl; then
+            echo "::error::secret material found in the event stream"
+            exit 1
+          fi
+          echo "no secret material in the stream"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: detection-evidence
+          path: |
+            detection/stream.jsonl
+            detection/orders_delete_by_service.yml
