@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ShipShield",
+          "version": "2026.12.2",
+          "informationUri": "https://shipshield.io/security",
+          "organization": "CloudOneSoftware LLC",
+          "rules": []
+        }
+      },
+      "results": [],
+      "columnKind": "utf16CodeUnits",
+      "automationDetails": {
+        "id": "shipshield/scan/d8f15e2a-6f30-4b41-9953-07cf873aa915"
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "startTimeUtc": "2026-12-17T01:37:34.455932+00:00"
+        }
+      ]
+    }
+  ]
+}
